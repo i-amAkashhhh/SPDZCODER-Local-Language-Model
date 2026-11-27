@@ -1,0 +1,11 @@
+Error Type,Log Occurrences
+ModuleNotFoundError,76
+AttributeError,187
+TypeError,54
+NameError,61
+SyntaxError,15
+ImportError,49
+CalledProcessError,134
+FileNotFoundError,0
+PermissionError,0
+ZeroDivisionError,0

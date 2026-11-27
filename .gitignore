@@ -1,0 +1,32 @@
+# Python cache
+__pycache__/
+*.pyc
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Private credentials
+.env
+.env.*
+!.env.example
+
+# Model weights
+*.gguf
+*.safetensors
+*.pth
+*.pt
+*.bin
+*.ckpt
+
+# Cache
+.cache/
+.ipynb_checkpoints/
+
+# IDE files
+.vscode/
+.idea/
+
+# Logs
+*.log

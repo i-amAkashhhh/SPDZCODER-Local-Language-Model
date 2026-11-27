@@ -1,0 +1,252 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,longtable,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{caption}
+\hypersetup{colorlinks=true,urlcolor=blue,linkcolor=black,citecolor=blue}
+\lstdefinestyle{code}{basicstyle=\ttfamily\footnotesize,breaklines=true,breakatwhitespace=true,columns=fullflexible,frame=single,showstringspaces=false,keepspaces=true}
+\lstset{style=code}
+\title{Reproducing SPDZCoder with a Local Language Model\\\large Implementation Notes, Code Changes, and Evaluation}
+\author{[Student Name]\\{}[Department / Institute]}
+\date{30 October 2026}
+\begin{document}
+\maketitle
+\begin{abstract}
+This report documents an attempt to reproduce the SPDZCoder code-generation workflow using the authors' codebase and the SPDZEval benchmark. The original paper uses a hosted language model; access to the original GPT-4 Turbo API was not available for this experiment. I therefore retained the three-stage translation procedure and used Qwen2.5-Coder 3B through Ollama as a local replacement. All 313 benchmark functions were processed twice, and the generated outputs were saved at each stage. The available evaluation reported no successful attempts. The report describes the implementation, the changes made to enable local inference, the failures encountered, and the limits of the comparison with the published baseline. This is a modified-backbone reproduction, not an exact replication of the paper's GPT-4 results.
+\end{abstract}
+
+\section{MP-SPDZ and Secure Computation}
+Secure multi-party computation (MPC) allows several parties to compute a result from private inputs without requiring them to disclose the inputs to one another. Implementing the same calculation as an ordinary Python program is not enough: secret values must be represented and manipulated using operations supported by the MPC system.
+
+MP-SPDZ is an open-source framework for developing and running MPC programs using different protocols. Programs are generally written in a Python-like language in \texttt{.mpc} files. The MP-SPDZ compiler translates these programs into bytecode and schedule files that can be used by its execution engines. Its programming interface distinguishes public and secret values, including types such as \texttt{cint}, \texttt{sint}, and \texttt{sfix}. These types do not necessarily support ordinary Python methods and operators. For example, a method valid for one secure type may not exist for another.
+
+MP-SPDZ is central to this work because it is the target language and execution framework for the programs produced by SPDZCoder. The generated code must use supported types, libraries, and operators while preserving the behavior of the source program. The compiler also gives concrete error messages that can be supplied to a repair stage.
+
+In the WSL setup, MP-SPDZ version 0.3.6 was prepared and its compiler was checked using:
+\begin{lstlisting}[language=bash]
+cd ~/mp-spdz-0.3.6
+make setup
+./compile.py tutorial
+\end{lstlisting}
+The tutorial compiled and produced \texttt{Programs/Schedules/tutorial.sch} and \texttt{Programs/Bytecode/tutorial-0.bc}. This verified that compilation was working; it was not by itself a complete test of every MPC runtime or generated program.
+
+\section{The SPDZCoder Paper and Its Method}
+SPDZCoder addresses the translation of ordinary Python functions into MP-SPDZ code. Straightforward text-to-code generation is difficult because secret values, data-dependent control flow, arrays, and mathematics often require MPC-specific handling. The paper combines expert-defined transformation rules with language-model generation and a feedback-based correction stage.
+
+\subsection{Three-stage workflow}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Stage 1: high-level transformation.} The source Python function is processed using high-level semantic rules to produce an intermediate representation (IR). The original repository invokes these rules through \texttt{apply\_high\_rules.py}.
+\item \textbf{Stage 2: MP-SPDZ generation.} Low-level rules and a language model are used to generate MP-SPDZ-oriented code from the intermediate representation. The repository runs this stage through \texttt{apply\_low\_rules.py}.
+\item \textbf{Stage 3: compilation feedback and repair.} The generated code is checked and errors can be returned to the language model for another attempt. The repository implements this through \texttt{apply\_feedback\_tc.py}.
+\end{enumerate}
+The study's benchmark, SPDZEval, contains 313 functions in seven datasets covering branching, mathematics, loops, syntax, arrays, NumPy universal functions, and NumPy operations. In the published GPT-4 Turbo setting, the paper reports overall pass@1 of 85.94\% and pass@2 of 92.01\%. Those figures are \emph{published baseline values}, not results independently reproduced in this experiment.
+
+\subsection{Codebase examined}
+The implementation used the repository's existing transformation and feedback modules. The principal files involved in the experiment were:
+\begin{itemize}[leftmargin=*]
+\item \texttt{src/pipeline-mp.py}: orchestration, repetitions, file output, and resuming;
+\item \texttt{src/apply\_high\_rules.py}: Stage 1 semantic transformations;
+\item \texttt{src/apply\_low\_rules.py}: Stage 2 generation;
+\item \texttt{src/apply\_feedback\_tc.py}: Stage 3 repair;
+\item \texttt{utility/model.py} and \texttt{utility/model\_msg.py}: model connection and response parsing;
+\item \texttt{evaluation/evaluate\_experimental-mp.py}: evaluation of generated MP-SPDZ programs.
+\end{itemize}
+The original high-level and low-level transformation rules were not intentionally rewritten for this local-model experiment.
+
+\section{Reproduction Setup and Practical Work}
+The first implementation attempt was carried out on an Apple M1 MacBook Air with 8 GB RAM. The SPDZCoder repository and MP-SPDZ were configured, and the model adapter was initially connected to a Groq-hosted model. Although the connection worked, requests repeatedly reached the free service's token quota during the repair stage. Changing API keys did not provide a dependable way to finish the benchmark. This prevented a complete Groq-based run.
+
+To remove that external quota dependency, I installed Ollama and downloaded \texttt{qwen2.5-coder:3b}. A simple test confirmed that the model could generate Python code locally. SPDZCoder was then connected to the Ollama server using its OpenAI-compatible local endpoint. The experiment was subsequently moved to a Windows PC running Ubuntu under WSL, with an NVIDIA RTX A1000 GPU (approximately 8 GB VRAM). On the PC, Python 3.10.22 was installed in a dedicated virtual environment, MP-SPDZ 0.3.6 was prepared, and the local Ollama connection was tested successfully.
+
+\begin{table}[H]
+\centering
+\caption{Final local experimental configuration}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Component & Configuration \\
+\midrule
+Operating environment & WSL Ubuntu on Windows \\
+GPU & NVIDIA RTX A1000, 8 GB VRAM \\
+Python & 3.10.22 (virtual environment) \\
+MP-SPDZ & 0.3.6 \\
+Language model & Qwen2.5-Coder 3B via Ollama \\
+Local API & \texttt{http://localhost:11434/v1} \\
+Generation temperature & 0.7 \\
+Repetitions & 2 per benchmark function \\
+Feedback repair & Enabled through \texttt{--feedback\_flag} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Limitation and Proposed Modification}
+\subsection{Limitation addressed}
+A practical limitation of the original experimental setup is its reliance on access to the hosted language-model backbone used in the paper. Without access to that model and sufficient API quota, a student cannot reproduce the complete set of generation and repair calls using the same model. This is an \emph{accessibility and reproducibility limitation}, not a claim that the paper's method itself is incorrect.
+
+\subsection{Modification implemented}
+I added support for a locally hosted model while keeping the repository's existing \texttt{load\_model()} interface. The change lets the original stages request completions from Ollama rather than a paid external API. The adapter uses the same response-parsing interface expected by the SPDZCoder transformation code. The following excerpt shows the essential connection; it illustrates the relevant implementation mechanism rather than reproducing every line of the adapter.
+
+\begin{lstlisting}[language=Python,caption={Core local-LLM connection introduced in the model adapter}]
+from openai import OpenAI
+
+OLLAMA_URL = "http://localhost:11434/v1"
+OLLAMA_MODEL = "qwen2.5-coder:3b"
+
+client = OpenAI(
+    base_url=OLLAMA_URL,
+    api_key="ollama"  # Placeholder required by the SDK
+)
+
+response = client.chat.completions.create(
+    model=OLLAMA_MODEL,
+    messages=[{"role": "user", "content": prompt}],
+    temperature=0.7,
+    max_tokens=2048,
+)
+\end{lstlisting}
+
+The model selection logic was extended so that \texttt{ollama-qwen3b} selects the local adapter rather than an external provider. The model was tested using the same \texttt{load\_model()} entry point imported by Stage 1. It returned a valid response from the local Ollama service.
+
+\begin{lstlisting}[language=Python,caption={Routing the new model name through the existing interface}]
+# Inside load_model(...), before other model-name checks:
+if model_name == "ollama-qwen3b":
+    return OllamaLLM(model_name, api_idx=api_idx, **kwargs)
+\end{lstlisting}
+
+A second change was made to the pipeline orchestration: results were saved incrementally after the three stages completed for each function, with completed function names checked when a run was restarted. Two repetitions were requested per function. This reduced the risk of losing completed work if a long run stopped. The code for the rule transformations was otherwise retained.
+
+\subsection{What the modification does and does not solve}
+Local inference removes the dependency on paid model requests and free API quotas. It does \emph{not} guarantee that a small coding model knows the correct MP-SPDZ API. In particular, replacing GPT-4 Turbo with Qwen2.5-Coder 3B changes the model backbone, so the result is not a controlled comparison in which only a minor implementation detail differs. The local run can test accessibility and the pipeline's ability to execute, but it cannot be presented as an exact reproduction of the published GPT-4 accuracy.
+
+\section{Benchmark Execution and Output Files}
+The experiment covered all seven SPDZEval data files. Each function was processed twice using the sequence Stage 1, Stage 2, and Stage 3. The outputs were written under \texttt{Finlend- Result} in separate stage folders, and terminal logs were saved. The output checker found a record containing both \texttt{response\_0} and \texttt{response\_1} for every function in each of the three stages.
+
+\begin{table}[H]
+\centering
+\caption{Coverage of the SPDZEval benchmark}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Dataset & Functions & Attempts \\
+\midrule
+Branch & 34 & 68 \\
+Math & 38 & 76 \\
+Loop & 97 & 194 \\
+Syntax & 35 & 70 \\
+Array & 43 & 86 \\
+NumPy ufunc & 34 & 68 \\
+NumPy operation & 32 & 64 \\
+\midrule
+\textbf{Total} & \textbf{313} & \textbf{626} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A successful save does not mean the generated program compiled or behaved correctly. The stage files document what the model produced; correctness must be established through evaluation.
+
+\section{Evaluation and Results}
+The repository's experimental evaluator was run against the saved Stage 3 outputs using MP-SPDZ 0.3.6. At first, evaluation failed because it looked for files inside the repository's default \texttt{data/stage\_3\_output} directory with a model name inserted into the filename. The actual generated files had been saved in a separate result directory with a different prefix. Symbolic links were added so that the evaluator could read the existing JSONL files without regenerating them.
+
+After the input-path mismatch was fixed, the evaluation script finished with exit code 0. The per-function log, however, marked every evaluated attempt as \texttt{False}. The analysis below reports those logged outcomes. It does not independently prove that the evaluator's criteria are fully equivalent to the paper's functional pass@k procedure.
+
+\begin{table}[H]
+\centering
+\caption{Evaluator-reported results for the local Qwen2.5-Coder 3B run}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Dataset & Fully evaluated functions & Attempt 0 passed & Either attempt passed \\
+\midrule
+Branch & 34 & 0 & 0 \\
+Math & 38 & 0 & 0 \\
+Loop & 97 & 0 & 0 \\
+Syntax & 35 & 0 & 0 \\
+Array & 43 & 0 & 0 \\
+NumPy ufunc & 34 & 0 & 0 \\
+NumPy operation & 32 & 0 & 0 \\
+\midrule
+\textbf{Total} & \textbf{313} & \textbf{0} & \textbf{0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both attempts were present in the log for every function. Under the recorded \texttt{compile\_and\_run} evaluation, the first-attempt success rate and the rate of having at least one successful attempt were each 0\%. These are the observed local-run results, not the published paper's baseline results.
+
+\begin{table}[H]
+\centering
+\caption{Published baseline versus the local-model experiment}
+\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\toprule
+Measure & Original SPDZCoder paper & This experiment \\
+\midrule
+Model & GPT-4 Turbo & Qwen2.5-Coder 3B (Ollama) \\
+Dataset & SPDZEval, 313 functions & SPDZEval, 313 functions \\
+Repetitions & Two & Two \\
+Overall pass@1 & 85.94\% (paper-reported) & 0\% first-attempt success (local evaluator) \\
+Overall pass@2 & 92.01\% (paper-reported) & 0\% either-attempt success (local evaluator) \\
+Comparability & Published evaluation & Different model; evaluator equivalence not independently established \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Error inspection}
+The evaluation log contained a large number of MP-SPDZ-related errors. The following counts were obtained by counting error-name occurrences in the log. One failed program may produce multiple log entries, so these counts should not be interpreted as mutually exclusive categories of failed functions.
+
+\begin{table}[H]
+\centering
+\caption{Error occurrences recorded in the evaluation log}
+\begin{tabular}{@{}lr@{}}
+\toprule
+Error type & Occurrences \\
+\midrule
+AttributeError & 187 \\
+CalledProcessError & 134 \\
+ModuleNotFoundError & 76 \\
+NameError & 61 \\
+TypeError & 54 \\
+ImportError & 49 \\
+SyntaxError & 15 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The errors were not limited to a single function or library. For example, the generated code called \texttt{int\_div()} on an \texttt{sfix} value, attempted to import an unavailable \texttt{MatrixVector} symbol, and referred to modules such as \texttt{mpc\_framework} that were not present in the installed environment. These cases suggest that the local model often generated code that looked plausible as Python but did not match the available MP-SPDZ programming interface. They also explain why simply reaching the repair stage was not evidence of program correctness.
+
+\section{Difficulties Encountered and How They Were Handled}
+\subsection{Unavailable original model API}
+The paper's original hosted model was not available through a paid API account. An alternative Groq-backed run was attempted, but generation and repeated repair requests exhausted the service's free token allowance. This was addressed by switching to a locally running model. The trade-off was reduced cost dependence at the expense of changing the backbone and its expected capability.
+
+\subsection{Installing Ollama}
+Ollama installation on the Mac initially stalled during package downloads, so a manual installation route was used. In WSL Ubuntu, the installation first reported a missing \texttt{zstd} dependency. A later download failed with a connection reset and incomplete archive extraction. After the dependency and download issues were resolved, Ollama installed successfully, detected the NVIDIA GPU, and downloaded the Qwen model.
+
+\subsection{Python environment and model adapter}
+On the PC, a virtual environment was first created with the wrong default Python interpreter. It was recreated using Python 3.10.22. SPDZCoder initially raised \texttt{ValueError: Invalid model\_name: ollama-qwen3b} because the active \texttt{model\_msg.py} still lacked the local-model route. Replacing the file with the modified adapter resolved the error. A direct test using \texttt{load\_model("ollama-qwen3b")} then returned a response from Ollama.
+
+\subsection{MP-SPDZ setup}
+The MP-SPDZ directory from the Mac could not simply be assumed to exist in WSL. The framework was installed separately as version 0.3.6, and the tutorial was compiled to verify the compiler. The evaluation and feedback stages were then directed to the WSL installation path.
+
+\subsection{Result paths and evaluation naming}
+The pipeline's output location was changed to the Windows Downloads folder, accessed within WSL under \texttt{/mnt/c/Users/hp/Downloads/Finlend- Result}. This allowed the generated artifacts to remain accessible in Windows. The original evaluator expected a different directory and filename pattern, so symbolic links were used to connect it to the saved Stage 3 files. No new language-model generation was required for this correction.
+
+\section{Discussion and Next Steps}
+The main practical outcome is that the full three-stage pipeline was run for the complete 313-function benchmark with a local model. The results were saved in a form that supports inspection and repeatable evaluation. The local setup also avoided ongoing hosted-API costs after model installation.
+
+The observed correctness result was poor: none of the 626 attempts was marked successful in the evaluation log. The available traces point to incorrect MP-SPDZ API usage and generated code that fails compilation or execution. However, the evaluation was not independently audited against the original paper's complete scoring procedure, so it would be premature to treat the local success percentages as directly equivalent to its published pass@1 and pass@2 figures.
+
+The modification addressed the \emph{access problem}, not the \emph{code-quality problem}. A useful follow-up would test the original evaluator on a small set of known-valid MP-SPDZ examples, then compare Stage 2 and Stage 3 results to determine how often feedback repair helps. Further experiments could also investigate whether targeted MP-SPDZ API examples reduce unsupported method calls. Those are proposed future steps, not completed experiments in this report.
+
+\section{Conclusion}
+This work reproduces the execution structure of SPDZCoder using its original benchmark and three-stage workflow, but substitutes a local Qwen2.5-Coder 3B model because the original hosted backbone was unavailable. All 313 functions were processed with two attempts each, and evaluation records were obtained. The evaluator reported no successful attempts, with frequent errors involving unsupported MP-SPDZ methods, unresolved imports, and incorrect data types. The experiment therefore documents both a workable local execution route and the substantial accuracy limitations of this particular backbone. It does not claim to match or improve upon the original paper's reported GPT-4 Turbo performance.
+
+\begin{thebibliography}{9}
+\bibitem{spdzcoder} \emph{SPDZCoder: Combining Expert Knowledge with LLMs for Generating Privacy-Computing Code}, arXiv:2501.00363. \url{https://arxiv.org/abs/2501.00363}.
+\bibitem{mpspdz} MP-SPDZ repository and documentation. \url{https://github.com/data61/MP-SPDZ}.
+\bibitem{ollama} Ollama documentation. \url{https://ollama.com/}.
+\end{thebibliography}
+\end{document}

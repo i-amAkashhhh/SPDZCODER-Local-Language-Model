@@ -1,0 +1,8 @@
+Dataset,Functions,Expected Attempts,Fully Evaluated,First Attempt Passed,Either Attempt Passed,First Attempt Success %,Either Attempt Success %
+branch_test,34,68,34,0,0,0.0,0.0
+math_test,38,76,38,0,0,0.0,0.0
+loop_test,97,194,97,0,0,0.0,0.0
+syntax_test,35,70,35,0,0,0.0,0.0
+array_test,43,86,43,0,0,0.0,0.0
+numpy_ufunc_test,34,68,34,0,0,0.0,0.0
+numpy_operation_test,32,64,32,0,0,0.0,0.0
